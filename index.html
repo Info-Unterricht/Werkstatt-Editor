@@ -110,6 +110,10 @@
       </div>
     </div>
     <div style="margin-top:14px">
+      <span class="field" style="display:block;font-weight:600;font-size:13px;margin-bottom:4px" id="lblLevels">Klassenstufe(n) <span class="hint">(eine oder mehrere anklicken)</span></span>
+      <div class="chips" id="levelToggles" role="group" aria-labelledby="lblLevels"></div>
+    </div>
+    <div style="margin-top:14px">
       <label class="field" for="wTeacher">Lehrkräfte (Ansprechpersonen)</label>
       <div class="row">
         <input type="text" id="wTeacher" maxlength="120" autocomplete="off" placeholder="Name eingeben und mit Enter hinzufügen">
@@ -177,7 +181,7 @@
   const filter = { search: "", grades: new Set(), subjects: new Set(), limit: RENDER_LIMIT };
 
   function emptyState() {
-    return { ref: "w-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7), name: "", teachers: [], seats: "", selected: [], extra: [], otherText: "", dirty: false };
+    return { ref: "w-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7), name: "", teachers: [], seats: "", levels: [], selected: [], extra: [], otherText: "", dirty: false };
   }
 
   // ---- Hilfen ----------------------------------------------------------------------------------
@@ -233,7 +237,7 @@
   function persist() {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify({
-        savedAt: new Date().toISOString(), ref: state.ref, name: state.name, teachers: state.teachers, seats: state.seats,
+        savedAt: new Date().toISOString(), ref: state.ref, name: state.name, teachers: state.teachers, seats: state.seats, levels: state.levels,
         selected: state.selected.map((id) => keyOf(comps[id].subject, comps[id].title)), extra: state.extra, otherText: state.otherText, dirty: state.dirty,
       }));
     } catch (e) { /* Speicher nicht verfügbar: Arbeiten geht trotzdem, nur ohne Wiederherstellung */ }
@@ -244,7 +248,7 @@
       if (!s) return false;
       const sel = [];
       for (const k of s.selected || []) { const c = byKey.get(k); if (c) sel.push(c.id); }
-      state = { ref: s.ref || emptyState().ref, name: s.name || "", teachers: s.teachers || [], seats: s.seats ?? "", selected: sel, extra: s.extra || [], otherText: s.otherText || "", dirty: !!s.dirty };
+      state = { ref: s.ref || emptyState().ref, name: s.name || "", teachers: s.teachers || [], seats: s.seats ?? "", levels: Array.isArray(s.levels) ? s.levels : [], selected: sel, extra: s.extra || [], otherText: s.otherText || "", dirty: !!s.dirty };
       if (state.name || state.teachers.length || state.selected.length) {
         const when = s.savedAt ? new Date(s.savedAt).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" }) : "";
         notice("ok", "Dein letzter Stand" + (when ? " vom " + esc(when) : "") + " wurde wiederhergestellt." + (state.dirty ? " <strong>Er ist noch nicht exportiert.</strong>" : ""));
@@ -260,6 +264,7 @@
     $("wSeats").value = state.seats;
     $("wDesc").value = state.otherText;
     renderTeachers();
+    renderLevels();
   }
   function renderTeachers() {
     const box = $("teacherChips");
@@ -267,6 +272,21 @@
     if (state.teachers.length === 0) box.append(el("span", { class: "hint" }, "Noch keine Ansprechperson eingetragen."));
     state.teachers.forEach((t, i) => box.append(el("span", { class: "chip" }, t,
       el("button", { type: "button", "aria-label": t + " entfernen", title: "Entfernen", onclick: () => { state.teachers.splice(i, 1); renderTeachers(); changed(); } }, "×"))));
+  }
+  function renderLevels() {
+    const box = $("levelToggles");
+    box.replaceChildren();
+    const opts = [...new Set([...availableGrades, ...state.levels])].sort((a, b) => a - b);
+    for (const g of opts) {
+      box.append(el("button", { type: "button", class: "toggle", "aria-pressed": state.levels.includes(g) ? "true" : "false", onclick: () => toggleLevel(g) }, String(g)));
+    }
+  }
+  function toggleLevel(g) {
+    state.levels = state.levels.includes(g) ? state.levels.filter((x) => x !== g) : [...state.levels, g].sort((a, b) => a - b);
+    renderLevels(); changed();
+    // Kompetenzliste passend vorfiltern (lässt sich im Filter unten jederzeit ändern)
+    filter.grades = new Set(state.levels); filter.limit = RENDER_LIMIT;
+    renderFilters(); renderResults();
   }
   function addTeacher() {
     const inp = $("wTeacher");
@@ -421,6 +441,7 @@
     const lines = [];
     if (state.otherText.trim()) lines.push(state.otherText.trim(), "");
     if (state.teachers.length) lines.push("Ansprechpersonen: " + state.teachers.join(", "));
+    if (state.levels.length) lines.push((state.levels.length === 1 ? "Klassenstufe: " : "Klassenstufen: ") + state.levels.join(", "));
     const s = seatsValue();
     if (s) lines.push("Wunschanzahl Plätze: " + s);
     while (lines.length && lines[lines.length - 1] === "") lines.pop();
@@ -451,7 +472,7 @@
         workshops: [{
           ref: state.ref, title: state.name.trim(), shortDescription: buildDescription(), hours: HOURS, competencyRefs, slotRefs: [],
           // Zusatzangaben des Editors (die Werkstätten-Verwaltung liest sie über die Kurzbeschreibung)
-          contactPersons: state.teachers.slice(), desiredSeats: seatsValue(), descriptionText: state.otherText.trim() || null,
+          contactPersons: state.teachers.slice(), desiredSeats: seatsValue(), gradeLevels: state.levels.slice(), descriptionText: state.otherText.trim() || null,
         }],
         learningPaths: [],
       },
@@ -465,6 +486,7 @@
       return;
     }
     const missing = [];
+    if (state.levels.length === 0) missing.push("keine Klassenstufe");
     if (state.teachers.length === 0) missing.push("keine Ansprechperson");
     if (!seatsValue()) missing.push("keine gültige Wunschanzahl der Plätze");
     if (state.selected.length + state.extra.length === 0) missing.push("keine Kompetenz");
@@ -527,16 +549,19 @@
     // Ansprechpersonen und Plätze: aus den Zusatzfeldern, sonst aus der Kurzbeschreibung
     let desc = String(w.shortDescription || "");
     const rest = [];
-    let teachersFromText = [], seatsFromText = null;
+    let teachersFromText = [], seatsFromText = null, levelsFromText = [];
     for (const line of desc.split("\n")) {
       const mT = line.match(/^\s*Ansprechpersonen?:\s*(.*)$/i);
       const mS = line.match(/^\s*Wunschanzahl( der)? Plätze:\s*(\d+)/i);
-      if (mT) teachersFromText = mT[1].split(/[;,]/).map((x) => x.trim()).filter(Boolean);
+      const mL = line.match(/^\s*Klassenstufen?:\s*([\d,;\s–-]+)$/i);
+      if (mL) levelsFromText = (mL[1].match(/\d+/g) || []).map(Number).filter((n) => n >= MIN_GRADE && n <= MAX_GRADE);
+      else if (mT) teachersFromText = mT[1].split(/[;,]/).map((x) => x.trim()).filter(Boolean);
       else if (mS) seatsFromText = Number(mS[2]);
       else rest.push(line);
     }
     next.teachers = Array.isArray(w.contactPersons) && w.contactPersons.length ? w.contactPersons.map(String) : teachersFromText;
     next.seats = Number.isInteger(w.desiredSeats) && w.desiredSeats > 0 ? String(w.desiredSeats) : (seatsFromText ? String(seatsFromText) : "");
+    next.levels = [...new Set(Array.isArray(w.gradeLevels) ? w.gradeLevels.filter((n) => Number.isInteger(n) && n >= MIN_GRADE && n <= MAX_GRADE) : levelsFromText)].sort((a, b) => a - b);
     next.otherText = typeof w.descriptionText === "string" ? w.descriptionText : (w.descriptionText === null && Array.isArray(w.contactPersons) ? "" : rest.join("\n").trim());
     const missingRefs = [];
     for (const r of w.competencyRefs || []) {
@@ -550,6 +575,7 @@
     }
     next.dirty = false;
     state = next;
+    filter.grades = new Set(next.levels); filter.limit = RENDER_LIMIT; renderFilters();
     renderForm(); renderSelected(); renderResults(); persist();
     const msgs = ["„" + esc(next.name || "(ohne Namen)") + "“ aus <strong>" + esc(fname) + "</strong> geöffnet: " + next.selected.length + " Kompetenzen."];
     if (w.hours !== undefined && w.hours !== HOURS) msgs.push("Der Zeitumfang in der Datei war " + esc(w.hours) + " Stunden. Er wird beim Export auf " + HOURS + " Unterrichtsstunden gesetzt.");
@@ -560,7 +586,7 @@
 
   // ---- Neu -------------------------------------------------------------------------------------
   $("btnNew").addEventListener("click", async () => {
-    if (state.dirty && (state.name || state.selected.length || state.teachers.length || state.otherText.trim())) {
+    if (state.dirty && (state.name || state.selected.length || state.teachers.length || state.levels.length || state.otherText.trim())) {
       const ok = await dialog([el("h3", null, "Neue Werkstatt anlegen?"), el("p", null, "Der aktuelle Entwurf ist noch nicht exportiert und wird verworfen.")],
         [{ label: "Abbrechen", value: false }, { label: "Verwerfen und neu anlegen", value: true, primary: true }]);
       if (!ok) return;
